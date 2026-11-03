@@ -16,5 +16,5 @@ requests==2.31.0
 librouteros==3.4.1
 beautifulsoup4==4.12.3
 celery==5.4.0
-redis==5.0.8
+redis==6.1.0
 paramiko==4.0.0

@@ -16,6 +16,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from datetime import datetime, timedelta
 import ipaddress
+import logging
+import time
+import uuid
+from collections import Counter
 import re
 import requests
 import socket
@@ -32,6 +36,8 @@ from librouteros.exceptions import LibRouterosError
 from bs4 import BeautifulSoup
 from rest_framework.decorators import api_view
 import os
+cut_logger = logging.getLogger("pagos.cortes")
+
 # Create your views here.
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 
@@ -262,18 +268,44 @@ def cut_address_state(entries):
     return "enabled" if any(not cut_entry_disabled(e) for e in entries) else "disabled"
 
 
-def read_cut_address_list():
+def read_cut_address_list(trace_id="-"):
     api = None
+    started = time.monotonic()
+    stage = "connect"
     try:
         api = mt_connect('192.168.1.2', 'admin', 'Elmata30403..')
+        stage = "address_list_select"
         entries = {}
+        list_counts = Counter()
+        invalid_entries = 0
         for entry in api.path("/ip/firewall/address-list").select():
+            if isinstance(entry, dict):
+                list_counts[str(entry.get("list", "<sin lista>"))] += 1
+            else:
+                invalid_entries += 1
             if isinstance(entry, dict) and entry.get("list") == MIKROTIK_CUT_LIST:
                 entries.setdefault(entry.get("address"), []).append(entry)
+        cut_logger.warning(
+            "[cortes:%s] mikrotik_ok elapsed_ms=%d target_list=%s total_entries=%d "
+            "matched_entries=%d unique_addresses=%d lists=%s invalid_entries=%d",
+            trace_id, int((time.monotonic() - started) * 1000), MIKROTIK_CUT_LIST,
+            sum(list_counts.values()), sum(len(v) for v in entries.values()),
+            len(entries), dict(list_counts), invalid_entries,
+        )
         return entries
+    except Exception as exc:
+        # Do not include exception text or traceback: connection lines contain credentials.
+        cut_logger.error(
+            "[cortes:%s] mikrotik_failed stage=%s error_type=%s elapsed_ms=%d",
+            trace_id, stage, type(exc).__name__, int((time.monotonic() - started) * 1000),
+        )
+        raise
     finally:
         if api is not None:
-            api.close()
+            try:
+                api.close()
+            except Exception as exc:
+                cut_logger.warning("[cortes:%s] close_failed error_type=%s", trace_id, type(exc).__name__)
 
 
 class CortesView(ListAPIView):
@@ -281,6 +313,7 @@ class CortesView(ListAPIView):
     queryset = Pagos.objects.all()
 
     def get(self, request, *args, **kwargs):
+        trace_id = uuid.uuid4().hex[:12]
         today = timezone.localdate()
         limite = today - timedelta(days=40)
 
@@ -291,12 +324,21 @@ class CortesView(ListAPIView):
             .order_by("-ultimo_pago")
         )
 
+        cut_logger.warning(
+            "[cortes:%s] request today=%s cutoff=%s filter=ultimo_pago__lt "
+            "payments_total=%d payments_without_date=%d candidates=%d",
+            trace_id, today, limite, Pagos.objects.count(),
+            Pagos.objects.filter(ultimo_pago__isnull=True).count(), cortes_qs.count(),
+        )
         try:
-            cut_entries = read_cut_address_list()
+            cut_entries = read_cut_address_list(trace_id)
         except Exception:
             cut_entries = None
 
         data = []
+        state_counts = Counter()
+        missing_ip = 0
+        missing_client = 0
         for p in cortes_qs:
             c = p.id_cliente
             client_ip = (getattr(c, "ip_completa", "") or "").strip()
@@ -304,6 +346,9 @@ class CortesView(ListAPIView):
                 cut_address_state(cut_entries.get(client_ip, []))
                 if cut_entries is not None and client_ip else "unknown"
             )
+            state_counts[address_state] += 1
+            missing_ip += int(not client_ip)
+            missing_client += int(c is None)
             data.append({
                 "pago_id": p.id,
                 "cliente_id": c.id if c else None,
@@ -316,8 +361,15 @@ class CortesView(ListAPIView):
                 "id_user": p.id_user_id,                       # quién registró el último movimiento
             })
 
+        cut_logger.warning(
+            "[cortes:%s] response rows=%d states=%s missing_client=%d missing_ip=%d "
+            "mikrotik_available=%s match=exact_ip",
+            trace_id, len(data), dict(state_counts), missing_client, missing_ip,
+            cut_entries is not None,
+        )
         return Response(
             {
+                "diagnostic_id": trace_id,
                 "limite": str(limite),
                 "usuarios_count": cortes_qs.count(),
                 "results": data

@@ -2495,13 +2495,19 @@ def safe_float(value, default=0):
 def get_interface_traffic(api, interface_name):
     try:
         result = list(
-            api.path("/interface/monitor-traffic").call(
+            api.path("/interface")(
+                "monitor-traffic",
                 interface=interface_name,
                 once="",
             )
         )
 
         traffic = result[0] if result else {}
+        if not isinstance(traffic, dict) or any(
+            traffic.get(key) is None
+            for key in ("rx-bits-per-second", "tx-bits-per-second")
+        ):
+            return {"ok": False, "interface": interface_name, "message": "El MikroTik no devolvió una muestra de tráfico."}
 
         rx_bps = safe_float(
             traffic.get("rx-bits-per-second")
@@ -2561,9 +2567,9 @@ def mt_status2(ip: str, user: str, password: str) -> dict:
             "tcp": tcp,
         }
 
+    api = None
     try:
         api = mt_connect(ip, user, password)
-        print(api)
         # Identidad
         ident = next(
             iter(api.path("/system/identity").select()),
@@ -2608,17 +2614,17 @@ def mt_status2(ip: str, user: str, password: str) -> dict:
         # Tráfico instantáneo
         internet_1 = get_interface_traffic(
             api,
-            "ether2",
+            "ToTalPlay",
         )
 
         internal_network = get_interface_traffic(
             api,
-            "ether3",
+            "Linea Sectores General",
         )
 
         internet_2 = get_interface_traffic(
             api,
-            "ether4",
+            "Telmex",
         )
 
         return {
@@ -2640,7 +2646,7 @@ def mt_status2(ip: str, user: str, password: str) -> dict:
                 "interfaces": interfaces,
                 "traffic": {
                     "internet_1": {
-                        "name": "Internet 1",
+                        "name": "Totalplay",
                         **internet_1,
                     },
                     "internal_network": {
@@ -2648,7 +2654,7 @@ def mt_status2(ip: str, user: str, password: str) -> dict:
                         **internal_network,
                     },
                     "internet_2": {
-                        "name": "Internet 2",
+                        "name": "Telmex",
                         **internet_2,
                     },
                 },
@@ -2668,6 +2674,13 @@ def mt_status2(ip: str, user: str, password: str) -> dict:
             "stage": "unknown",
             "message": str(e),
         }
+
+    finally:
+        if api is not None:
+            try:
+                api.close()
+            except Exception:
+                logging.getLogger(__name__).warning("No fue posible cerrar la conexión de monitoreo MikroTik")
 
 
 def to_bool(value):

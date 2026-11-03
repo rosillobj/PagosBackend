@@ -252,6 +252,30 @@ class PagoNuevoListView(UpdateAPIView):
             },
             status=status.HTTP_200_OK
         )
+def cut_entry_disabled(entry):
+    return str(entry.get("disabled", False)).lower() in ("true", "yes", "1")
+
+
+def cut_address_state(entries):
+    if not entries:
+        return "absent"
+    return "enabled" if any(not cut_entry_disabled(e) for e in entries) else "disabled"
+
+
+def read_cut_address_list():
+    api = None
+    try:
+        api = mt_connect('192.168.1.2', 'admin', 'Elmata30403..')
+        entries = {}
+        for entry in api.path("/ip/firewall/address-list").select():
+            if isinstance(entry, dict) and entry.get("list") == MIKROTIK_CUT_LIST:
+                entries.setdefault(entry.get("address"), []).append(entry)
+        return entries
+    finally:
+        if api is not None:
+            api.close()
+
+
 class CortesView(ListAPIView):
     permission_classes = [IsAuthenticated]
     queryset = Pagos.objects.all()
@@ -267,14 +291,25 @@ class CortesView(ListAPIView):
             .order_by("-ultimo_pago")
         )
 
+        try:
+            cut_entries = read_cut_address_list()
+        except Exception:
+            cut_entries = None
+
         data = []
         for p in cortes_qs:
-            c = p.id_cliente  # Cliente (o None si está null)
+            c = p.id_cliente
+            client_ip = (getattr(c, "ip_completa", "") or "").strip()
+            address_state = (
+                cut_address_state(cut_entries.get(client_ip, []))
+                if cut_entries is not None and client_ip else "unknown"
+            )
             data.append({
                 "pago_id": p.id,
                 "cliente_id": c.id if c else None,
                 "cliente_nombre": getattr(c, "nombre", None),  # ajusta si tu campo se llama diferente
-                "cortado":getattr(c,"cortado",None),
+                "cortado": address_state == "enabled" if address_state != "unknown" else None,
+                "address_list_state": address_state,
                  "cliente_direccion":getattr(c,"direccion",None),
                 "ultimo_pago": p.ultimo_pago,                 # DateField -> DRF lo serializa a "YYYY-MM-DD"
                 "ultimo_pago_p": p.ultimo_pago_p,
@@ -358,6 +393,10 @@ def set_mikrotik_client_cut(
                     ),
                 )
 
+            for entry in current_entries:
+                if cut_entry_disabled(entry) and entry.get(".id"):
+                    address_list_path.update(**{".id": entry[".id"], "disabled": False})
+
             message = (
                 f"Servicio cortado para {client_ip}."
             )
@@ -383,7 +422,7 @@ def set_mikrotik_client_cut(
             client_ip,
         )
 
-        is_cut = len(updated_entries) > 0
+        is_cut = cut_address_state(updated_entries) == "enabled"
         confirmed = is_cut == cut
 
         return {

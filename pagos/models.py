@@ -97,6 +97,7 @@ class Pagos(models.Model):
 
     ultimo_pago = models.DateField(auto_now=False,null=True,blank=True)
     ultimo_pago_p = models.IntegerField(null=True,blank=True)
+    prorroga_hasta = models.DateField(auto_now=False,null=True,blank=True)
 
     def __str__(self):
        return self.id_cliente

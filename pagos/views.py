@@ -258,6 +258,17 @@ class PagoNuevoListView(UpdateAPIView):
             },
             status=status.HTTP_200_OK
         )
+def normalize_cut_address(address):
+    value = str(address or "").strip()
+    try:
+        network = ipaddress.ip_network(value, strict=False)
+        if network.num_addresses == 1:
+            return str(network.network_address)
+    except ValueError:
+        pass
+    return value
+
+
 def cut_entry_disabled(entry):
     return str(entry.get("disabled", False)).lower() in ("true", "yes", "1")
 
@@ -278,19 +289,25 @@ def read_cut_address_list(trace_id="-"):
         entries = {}
         list_counts = Counter()
         invalid_entries = 0
-        for entry in api.path("/ip/firewall/address-list").select():
+        entry_states = Counter()
+        for entry in api.path("/ip/firewall/address-list").select(".id", "list", "address", "disabled"):
             if isinstance(entry, dict):
                 list_counts[str(entry.get("list", "<sin lista>"))] += 1
             else:
                 invalid_entries += 1
             if isinstance(entry, dict) and entry.get("list") == MIKROTIK_CUT_LIST:
-                entries.setdefault(entry.get("address"), []).append(entry)
+                entry_states["disabled" if cut_entry_disabled(entry) else "enabled"] += 1
+                entries.setdefault(normalize_cut_address(entry.get("address")), []).append(entry)
         cut_logger.warning(
             "[cortes:%s] mikrotik_ok elapsed_ms=%d target_list=%s total_entries=%d "
             "matched_entries=%d unique_addresses=%d lists=%s invalid_entries=%d",
             trace_id, int((time.monotonic() - started) * 1000), MIKROTIK_CUT_LIST,
             sum(list_counts.values()), sum(len(v) for v in entries.values()),
             len(entries), dict(list_counts), invalid_entries,
+        )
+        cut_logger.warning(
+            "[cortes:%s] mikrotik_entry_states=%s address_states=%s",
+            trace_id, dict(entry_states), dict(Counter(cut_address_state(v) for v in entries.values())),
         )
         return entries
     except Exception as exc:
@@ -319,13 +336,12 @@ class CortesView(ListAPIView):
 
         cortes_qs = (
             Pagos.objects
-            .filter(ultimo_pago__lt=limite)
             .select_related("id_cliente", "id_user")
             .order_by("-ultimo_pago")
         )
 
         cut_logger.warning(
-            "[cortes:%s] request today=%s cutoff=%s filter=ultimo_pago__lt "
+            "[cortes:%s] request today=%s cutoff=%s filter=all_payments "
             "payments_total=%d payments_without_date=%d candidates=%d",
             trace_id, today, limite, Pagos.objects.count(),
             Pagos.objects.filter(ultimo_pago__isnull=True).count(), cortes_qs.count(),
@@ -339,13 +355,16 @@ class CortesView(ListAPIView):
         state_counts = Counter()
         missing_ip = 0
         missing_client = 0
+        matched_addresses = set()
         for p in cortes_qs:
             c = p.id_cliente
-            client_ip = (getattr(c, "ip_completa", "") or "").strip()
+            client_ip = normalize_cut_address(getattr(c, "ip_completa", ""))
             address_state = (
                 cut_address_state(cut_entries.get(client_ip, []))
                 if cut_entries is not None and client_ip else "unknown"
             )
+            if cut_entries is not None and client_ip in cut_entries:
+                matched_addresses.add(client_ip)
             state_counts[address_state] += 1
             missing_ip += int(not client_ip)
             missing_client += int(c is None)
@@ -363,10 +382,16 @@ class CortesView(ListAPIView):
 
         cut_logger.warning(
             "[cortes:%s] response rows=%d states=%s missing_client=%d missing_ip=%d "
-            "mikrotik_available=%s match=exact_ip",
+            "mikrotik_available=%s match=normalized_host_ip",
             trace_id, len(data), dict(state_counts), missing_client, missing_ip,
             cut_entries is not None,
         )
+        if cut_entries is not None:
+            cut_logger.warning(
+                "[cortes:%s] address_coverage matched=%d unmatched=%d unmatched_states=%s",
+                trace_id, len(matched_addresses), len(set(cut_entries) - matched_addresses),
+                dict(Counter(cut_address_state(v) for k, v in cut_entries.items() if k not in matched_addresses)),
+            )
         return Response(
             {
                 "diagnostic_id": trace_id,

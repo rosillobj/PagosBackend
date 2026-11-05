@@ -22,7 +22,7 @@ class PagosSerializer(ModelSerializer):
         model = Pagos
         fields = ['id_cliente','january_p','january','february_p','february','march_p','march','april_p',
                   'april','may_p','may','june_p','june','july_p','july','august_p','august','september_p','september','october_p','october','november_p','november','december_p','december',
-                  'ultimo_pago','ultimo_pago_p']
+                  'ultimo_pago','ultimo_pago_p','prorroga_hasta']
 
 class AntenasPerdidasSerializer(ModelSerializer):
     

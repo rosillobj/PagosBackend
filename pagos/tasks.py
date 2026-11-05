@@ -1,3 +1,5 @@
+from .payment_policy import CUT_AFTER_DAYS, payment_cut_status
+from django.db.models import Q
 import subprocess
 import requests
 from .views import login_airos_session,_is_login_html,_parse_reboot_form,urljoin,set_mikrotik_client_cut
@@ -535,11 +537,11 @@ def autoReboot127():
 @shared_task
 def advicelist():
     today = timezone.localdate()
-    limite = today - timedelta(days=41)
+    limite = today - timedelta(days=CUT_AFTER_DAYS)
 
     cortes_qs = (
         Pagos.objects
-        .filter(ultimo_pago=limite)
+        .filter(ultimo_pago=limite).filter(Q(prorroga_hasta__isnull=True) | Q(prorroga_hasta__lt=today))
         .select_related("id_cliente", "id_user")
         .order_by("-ultimo_pago")
     )
@@ -613,17 +615,17 @@ def advicelist():
 
 @shared_task
 def morososAdvice():
-    limite = timezone.localdate() - timedelta(days=31)
+    today = timezone.localdate()
 
     # Credenciales preferentemente desde variables de entorno/settings.py
     ip_router = "192.168.1.2"
     usuario = "admin"
     password = "Elmata30403.."
 
-    clientes_morosos = Cliente.objects.filter(
-        frecuencia_pago="MOROSO",
-        cortado=False,
-    )
+    # Preserve the existing automatic-cut group and include explicit grace agreements.
+    clientes_morosos = Cliente.objects.filter(cortado=False).filter(
+        Q(frecuencia_pago="MOROSO") | Q(pagos__prorroga_hasta__isnull=False)
+    ).distinct()
 
     cortados = []
     errores = []
@@ -647,8 +649,8 @@ def morososAdvice():
             })
             continue
 
-        # Todavía no cumple 30 días
-        if ultimo_pago.ultimo_pago > limite:
+        eligibility = payment_cut_status(ultimo_pago.ultimo_pago, ultimo_pago.prorroga_hasta, today)
+        if not eligibility["pendiente_corte"]:
             continue
 
         client_ip = getattr(cliente, "ip_completa", None)

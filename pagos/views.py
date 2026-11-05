@@ -1,3 +1,4 @@
+from .payment_policy import CUT_AFTER_DAYS, payment_cut_status
 from .sector_clients import normalize_stations, attach_clients, stations_from_status
 from .ip_inventory import RESERVED_OCTETS
 from .antenna_credentials import query_with_credentials, sector_credentials, UBIQUITI_AC_SECTORS
@@ -332,7 +333,7 @@ class CortesView(ListAPIView):
     def get(self, request, *args, **kwargs):
         trace_id = uuid.uuid4().hex[:12]
         today = timezone.localdate()
-        limite = today - timedelta(days=40)
+        limite = today - timedelta(days=CUT_AFTER_DAYS)
 
         cortes_qs = (
             Pagos.objects
@@ -377,6 +378,8 @@ class CortesView(ListAPIView):
                  "cliente_direccion":getattr(c,"direccion",None),
                 "ultimo_pago": p.ultimo_pago,                 # DateField -> DRF lo serializa a "YYYY-MM-DD"
                 "ultimo_pago_p": p.ultimo_pago_p,
+                "prorroga_hasta": p.prorroga_hasta,
+                **payment_cut_status(p.ultimo_pago, p.prorroga_hasta, today),
                 "id_user": p.id_user_id,                       # quién registró el último movimiento
             })
 
@@ -3459,9 +3462,10 @@ class PagosDayUpdate(UpdateAPIView):
 
     @transaction.atomic
     def patch(self, request, *args, **kwargs):
-        print(request.data)
+        if request.user.pk != 1:
+            return Response({"detail": "Solo el usuario 1 puede asignar prórrogas."}, status=status.HTTP_403_FORBIDDEN)
         cliente_id = request.data.get("id_cliente")
-        fecha_raw = request.data.get("fecha")
+        fecha_raw = request.data.get("prorroga_hasta", request.data.get("fecha"))
 
         if not cliente_id or not fecha_raw:
             return Response(
@@ -3490,11 +3494,11 @@ class PagosDayUpdate(UpdateAPIView):
 
 
 
-        if fecha_pago > fecha_maxima:
+        if fecha_pago < hoy or fecha_pago > fecha_maxima:
             return Response(
                 {
                     "detail": (
-                        "La fecha no puede superar los 20 días "
+                        "La prórroga debe estar entre hoy y los próximos 20 días "
                         "desde la fecha actual."
                     )
                 },
@@ -3511,23 +3515,15 @@ class PagosDayUpdate(UpdateAPIView):
             id_cliente=cliente,
         )
 
-        # Actualizar la fecha del último pago
-        pago.ultimo_pago = fecha_pago
-        pago.save(
-            update_fields=["ultimo_pago"]
-        )
-
-        # Actualizar la frecuencia de pago
-        cliente.frecuencia_pago = "MOROSO"
-        cliente.save(
-            update_fields=["frecuencia_pago"]
-        )
+        pago.prorroga_hasta = fecha_pago
+        pago.save(update_fields=["prorroga_hasta"])
 
         return Response(
             {
-                "detail": "Día actualizado correctamente.",
+                "detail": "Prórroga guardada correctamente.",
                 "cliente_id": cliente.id,
                 "ultimo_pago": pago.ultimo_pago,
+                "prorroga_hasta": pago.prorroga_hasta,
                 "frecuencia_pago": cliente.frecuencia_pago,
                 "fecha_maxima_permitida": fecha_maxima,
             },

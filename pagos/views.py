@@ -3518,6 +3518,9 @@ class PagosDayUpdate(UpdateAPIView):
         pago.prorroga_hasta = fecha_pago
         pago.save(update_fields=["prorroga_hasta"])
 
+        cliente.frecuencia_pago = "MOROSO"
+        cliente.save(update_fields=["frecuencia_pago"])
+
         return Response(
             {
                 "detail": "Prórroga guardada correctamente.",

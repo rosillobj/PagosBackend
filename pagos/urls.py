@@ -1,3 +1,4 @@
+from .sector_reboot_mikrotik import RebootMikrotikSector
 from .payment_delete import DeleteLatestPayment
 from .server_ping import StartServerPingView, ServerPingResultView
 from . import views
@@ -8,6 +9,7 @@ from .traffic import StartTrafficMeasurement, TrafficMeasurementResult
 from django.urls import path
 
 urlpatterns = [
+    path("sectorMikrotikReboot/<int:pk>/", RebootMikrotikSector.as_view(), name="reboot_mikrotik_sector"),
     path("detallepagos/<int:pk>/ultimo/", DeleteLatestPayment.as_view(), name="delete_latest_payment"),
     path("ping/", StartServerPingView.as_view(), name="start_server_ping"),
     path("ping/<str:token>/", ServerPingResultView.as_view(), name="server_ping_result"),

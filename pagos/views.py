@@ -1,3 +1,4 @@
+from .traffic_live import live_traffic_snapshot
 from .payment_policy import CUT_AFTER_DAYS, payment_cut_status
 from .sector_clients import normalize_stations, attach_clients, stations_from_status
 from .ip_inventory import RESERVED_OCTETS
@@ -1130,7 +1131,7 @@ class AntenaView(RetrieveAPIView):
         data = query_with_credentials(_try_airOS_status_https, ip, (usuario, password), "airos")
 
         return Response(
-            {"cliente_id": cliente.id, "ip": ip,"status_cortado":cliente.cortado,"antena":data},
+            {"cliente_id": cliente.id, "ip": ip,"status_cortado":cliente.cortado,"antena":data, "traffic_live": live_traffic_snapshot(ip)},
             status=status.HTTP_200_OK
         )
 
@@ -1610,7 +1611,7 @@ class MikrotikStatusView(APIView):
             return Response({"detail": "Cliente sin ip_completa"}, status=status.HTTP_400_BAD_REQUEST)
 
         data = query_with_credentials(mt_status, ip, (user, password), "mikrotik")
-        return Response({"cliente_id": cliente.id, "ip": ip, "mikrotik": data}, status=status.HTTP_200_OK)
+        return Response({"cliente_id": cliente.id, "ip": ip, "mikrotik": data, "traffic_live": live_traffic_snapshot(ip)}, status=status.HTTP_200_OK)
 
 
 

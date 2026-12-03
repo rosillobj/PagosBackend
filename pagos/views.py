@@ -1,3 +1,4 @@
+from .mikrotik_dhcp import read_dhcp_clients
 from .traffic_live import live_traffic_snapshot
 from .payment_policy import CUT_AFTER_DAYS, payment_cut_status
 from .sector_clients import normalize_stations, attach_clients, stations_from_status
@@ -1473,7 +1474,7 @@ def mt_connect(ip: str, user: str, password: str, port: int = 8728, timeout: int
         port=port,
         timeout=timeout,
     )
-def mt_status(ip: str, user: str, password: str, include_stations: bool = False) -> dict:
+def mt_status(ip: str, user: str, password: str, include_stations: bool = False, include_dhcp: bool = False) -> dict:
     # “ping real” al API
     tcp = _tcp_check(ip, 8728)
     if not tcp["ok"]:
@@ -1558,6 +1559,7 @@ def mt_status(ip: str, user: str, password: str, include_stations: bool = False)
             "ok": True,
             "transport": "routeros_api",
             "link_error": link_error,
+            **({"dhcp": read_dhcp_clients(api)} if include_dhcp else {}),
             **({"stations": stations, "stations_error": stations_error} if include_stations else {}),
             "normalized": {
                 "device": {
@@ -1610,7 +1612,7 @@ class MikrotikStatusView(APIView):
         if not ip:
             return Response({"detail": "Cliente sin ip_completa"}, status=status.HTTP_400_BAD_REQUEST)
 
-        data = query_with_credentials(mt_status, ip, (user, password), "mikrotik")
+        data = query_with_credentials(lambda ip, user, password: mt_status(ip, user, password, include_dhcp=True), ip, (user, password), "mikrotik")
         return Response({"cliente_id": cliente.id, "ip": ip, "mikrotik": data, "traffic_live": live_traffic_snapshot(ip)}, status=status.HTTP_200_OK)
 
 

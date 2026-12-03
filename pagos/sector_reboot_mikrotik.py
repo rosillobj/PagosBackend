@@ -12,6 +12,10 @@ SECTORS = frozenset((101, 120, 128))
 def reboot_router(ip, username, password):
     if ip not in {f"192.168.1.{sector}" for sector in SECTORS}:
         return {"ok": False, "stage": "validation", "message": "Destino de reinicio no permitido."}
+    return send_router_reboot(ip, username, password)
+
+
+def send_router_reboot(ip, username, password):
     api = None
     command_started = False
     try:
@@ -26,7 +30,7 @@ def reboot_router(ip, username, password):
             return {"ok": False, "stage": "unconfirmed", "message": "La conexión se cerró o no confirmó el comando. El equipo podría estar reiniciándose; espera a que vuelva antes de reintentar."}
         if isinstance(exc, LibRouterosError):
             return {"ok": False, "stage": "api_error", "message": str(exc)}
-        return {"ok": False, "stage": "connection", "message": "No se pudo conectar a la API del sector."}
+        return {"ok": False, "stage": "connection", "message": "No se pudo conectar a la API del equipo."}
     finally:
         if api is not None:
             try:

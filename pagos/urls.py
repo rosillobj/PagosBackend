@@ -1,3 +1,4 @@
+from .server_ping import LiveClientPingView
 from .client_reboot_mikrotik import RebootMikrotikClient
 from .sector_reboot_mikrotik import RebootMikrotikSector
 from .payment_delete import DeleteLatestPayment
@@ -10,6 +11,7 @@ from .traffic import StartTrafficMeasurement, TrafficMeasurementResult
 from django.urls import path
 
 urlpatterns = [
+    path("clientes/<int:pk>/ping-live/", LiveClientPingView.as_view(), name="live_client_ping"),
     path("mikrotikReboot/<int:pk>/", RebootMikrotikClient.as_view(), name="reboot_mikrotik_client"),
     path("sectorMikrotikReboot/<int:pk>/", RebootMikrotikSector.as_view(), name="reboot_mikrotik_sector"),
     path("detallepagos/<int:pk>/ultimo/", DeleteLatestPayment.as_view(), name="delete_latest_payment"),

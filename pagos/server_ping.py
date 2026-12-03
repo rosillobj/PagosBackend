@@ -79,3 +79,22 @@ class ServerPingResultView(APIView):
             return Response(json.loads(raw)) if raw else Response({'detail': 'La consulta expiró.'}, status=404)
         except Exception:
             return Response({'detail': 'No se pudo consultar el ping.'}, status=503)
+
+
+class LiveClientPingView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        from .models import Cliente
+        client = get_object_or_404(Cliente, pk=pk)
+        try:
+            address = normalize_address(client.ip_completa)
+        except (ValueError, TypeError):
+            return Response({"detail": "El cliente no tiene una IP válida."}, status=400)
+        try:
+            result = run_probe(address, count=1)
+            return Response({"cliente_id": client.pk, "observed_at": timezone.now().isoformat(), **result})
+        except Exception:
+            logger.warning("No se pudo ejecutar el ping en vivo del cliente %s", pk)
+            return Response({"detail": "No fue posible ejecutar ping. Revisa el comando y los permisos ICMP del contenedor Django."}, status=503)

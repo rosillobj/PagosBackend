@@ -14,16 +14,18 @@ def normalize_address(value):
     return str(address)
 
 
-def run_probe(value):
+def run_probe(value, count=20):
+    if count not in (1, 20):
+        raise ValueError("Cantidad de sondas no permitida.")
     address = normalize_address(value)
     completed = subprocess.run(
-        ['ping', '-6' if ':' in address else '-4', '-n', '-i', '1', '-c', '20', '-W', '1', '-w', '20', address],
+        ['ping', '-6' if ':' in address else '-4', '-n', '-i', '1', '-c', str(count), '-W', '1', '-w', str(count), address],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        env={**os.environ, 'LC_ALL': 'C'}, timeout=25, check=False)
+        env={**os.environ, 'LC_ALL': 'C'}, timeout=count + 5, check=False)
     output = completed.stdout or ''
     packets = re.search(r'(\d+) packets transmitted,\s*(\d+) (?:packets )?received,.*?([\d.]+)% packet loss', output)
     latency = re.search(r'(?:rtt|round-trip) min/avg/max/(?:mdev|stddev) = ([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+)', output)
-    return {'address': address, 'duration_seconds': 20,
+    return {'address': address, 'duration_seconds': count,
             'status': 'error' if completed.returncode not in (0, 1) or not packets else 'completed',
             'transmitted': int(packets[1]) if packets else None,
             'received': int(packets[2]) if packets else None,
